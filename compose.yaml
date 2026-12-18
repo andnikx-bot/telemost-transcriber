@@ -1,0 +1,30 @@
+# telemost-transcriber: живая расшифровка трансляций Яндекс Телемоста с именами говорящих.
+# Все ключи и настройки — в .env (шаблон .env.example). Запуск: docker compose up -d --build
+name: telemost-transcriber
+
+x-logging: &logging
+  logging: {driver: json-file, options: {max-size: "20m", max-file: "3"}}
+
+services:
+  relay:                                    # звук по WebSocket → Yandex SpeechKit API v3
+    build: ./relay
+    image: telemost-transcriber-relay:0.1.0
+    env_file: .env
+    environment: {WEB_PASSWORD: ""}         # шлюзу пароль формы не нужен
+    ports: ["127.0.0.1:${RELAY_PORT:-18000}:8000"]
+    deploy: {resources: {limits: {memory: "${RELAY_MEMORY:-384M}", cpus: "${RELAY_CPUS:-0.5}", pids: 128}}}
+    restart: unless-stopped
+    <<: *logging
+
+  web:                                      # веб-форма: трансляция → ffmpeg → relay, кадры → кто говорит → transcripts/
+    build: ./web
+    image: telemost-transcriber-web:0.1.0
+    env_file: .env
+    environment: {SPEECHKIT_API_KEY: ""}    # ключ SpeechKit живёт только в relay
+    user: "${RUN_AS:-1000:1000}"
+    volumes: ["./transcripts:/out"]
+    ports: ["${WEB_BIND:-127.0.0.1}:${WEB_PORT:-18100}:8000"]
+    depends_on: {relay: {condition: service_started}}
+    deploy: {resources: {limits: {memory: "${WEB_MEMORY:-640M}", cpus: "${WEB_CPUS:-1.5}", pids: 128}}}
+    restart: unless-stopped
+    <<: *logging

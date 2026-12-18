@@ -1,0 +1,9 @@
+# ключи и настройки — только локально
+.env
+# расшифровки
+transcripts/*
+!transcripts/.gitkeep
+__pycache__/
+*.pyc
+.venv/
+.DS_Store

@@ -1,0 +1,16 @@
+[project]
+name = "telemost-transcriber-relay"
+version = "0.1.0"
+description = "Шлюз: звук по WebSocket → Yandex SpeechKit API v3 (потоковое распознавание)"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "grpcio>=1.66",
+    "protobuf>=5",
+    "pydantic-settings>=2.4",
+    "yandex-speechkit==1.7.0",  # отсюда gRPC-заглушки yandex.cloud.ai.stt.v3
+]
+
+[tool.uv]
+package = false
