@@ -34,26 +34,30 @@ async def index(request: Request) -> HTMLResponse:
         HTML.
     """
     sessions = request.app.state.sessions
-    return HTMLResponse(templates.index_page(sessions.active(), sessions.history()))
+    return HTMLResponse(templates.index_page(sessions.active(), sessions.history(), get_settings()))
 
 
 @router.post("/sessions", response_model=None)
-async def start(request: Request, url: str = Form(...), speakers: bool = Form(False)) -> HTMLResponse | RedirectResponse:
+async def start(
+    request: Request, url: str = Form(...), speakers: bool = Form(False), assistant: bool = Form(False)
+) -> HTMLResponse | RedirectResponse:
     """Запускает расшифровку трансляции и открывает её страницу.
 
     Args:
         request: запрос.
         url: ссылка для зрителей трансляции.
         speakers: определять говорящих (галочка формы).
+        assistant: подсказки bb (галочка формы).
 
     Returns:
         Переход на страницу расшифровки или главная с ошибкой (400).
     """
     sessions = request.app.state.sessions
     try:
-        session = sessions.start(url, speakers, str(uuid4()))
+        session = sessions.start(url, speakers, assistant, str(uuid4()))
     except (ValueError, RuntimeError) as e:
-        return HTMLResponse(templates.index_page(sessions.active(), sessions.history(), error=str(e)), status_code=400)
+        page = templates.index_page(sessions.active(), sessions.history(), get_settings(), error=str(e))
+        return HTMLResponse(page, status_code=400)
     return RedirectResponse(f"/t/{session.file.name}", status_code=303)
 
 
@@ -76,7 +80,7 @@ async def stop(request: Request, sid: str) -> RedirectResponse:
 
 @router.get("/t/{name}", response_class=HTMLResponse)
 async def transcript(request: Request, name: str) -> HTMLResponse:
-    """Страница живой расшифровки.
+    """Страница живой расшифровки с панелью bb.
 
     Args:
         request: запрос.
@@ -98,25 +102,56 @@ async def transcript(request: Request, name: str) -> HTMLResponse:
 
 @router.get("/t/{name}/data")
 async def data(request: Request, name: str) -> dict:
-    """Текст и состояние расшифровки для обновления страницы.
+    """Текст, состояние расшифровки и заметки bb для обновления страницы.
 
     Args:
         request: запрос.
         name: имя файла.
 
     Returns:
-        {"text", "status", "active"}.
+        {"text", "status", "active", "transcribing", "bb": {"enabled", "status", "notes"}}.
 
     Raises:
         HTTPException: 404 — нет такого файла.
     """
     sessions = request.app.state.sessions
     try:
-        text = sessions.read(name)
+        text, notes = sessions.read(name), sessions.notes(name)
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail="нет такой расшифровки") from e
     session = sessions.by_file(name)
-    return {"text": text, "status": session.status if session else "из истории", "active": bool(session and session.active)}
+    assistant = session.assistant if session else None
+    return {
+        "text": text,
+        "status": session.status if session else "из истории",
+        "active": bool(session and session.active),
+        "transcribing": bool(session and session.transcribing),
+        "bb": {"enabled": assistant is not None, "status": assistant.status if assistant else None, "notes": notes},
+    }
+
+
+@router.post("/t/{name}/ask")
+async def ask(request: Request, name: str, question: str = Form(...)) -> dict[str, bool]:
+    """Вопрос по созвону: уходит в тред bb вместе с ещё не отправленными репликами; ответ появится в заметках.
+
+    Args:
+        request: запрос.
+        name: имя файла расшифровки.
+        question: вопрос.
+
+    Returns:
+        {"ok": true}.
+
+    Raises:
+        HTTPException: 400 — пустой вопрос, 409 — у расшифровки нет треда bb.
+    """
+    try:
+        await request.app.state.sessions.ask(name, question, str(uuid4()))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    return {"ok": True}
 
 
 @router.get("/t/{name}/raw")
@@ -138,3 +173,26 @@ async def raw(request: Request, name: str) -> PlainTextResponse:
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail="нет такой расшифровки") from e
     return PlainTextResponse(text, media_type="text/markdown; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/t/{name}/bb")
+async def bb_notes(request: Request, name: str) -> PlainTextResponse:
+    """Заметки bb по созвону (ответы, вопросы, итоги) для скачивания.
+
+    Args:
+        request: запрос.
+        name: имя файла расшифровки.
+
+    Returns:
+        Markdown вложением.
+
+    Raises:
+        HTTPException: 404 — нет такого файла.
+    """
+    try:
+        notes = request.app.state.sessions.notes(name)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail="нет такой расшифровки") from e
+    text = templates.notes_markdown(name, notes)
+    filename = name.removesuffix(".md") + ".bb.md"
+    return PlainTextResponse(text, media_type="text/markdown; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{filename}"'})

@@ -1,4 +1,4 @@
-# telemost-transcriber: живая расшифровка трансляций Яндекс Телемоста с именами говорящих.
+# telemost-transcriber: живая расшифровка трансляций Яндекс Телемоста с именами говорящих и подсказками bb.
 # Все ключи и настройки — в .env (шаблон .env.example). Запуск: docker compose up -d --build
 name: telemost-transcriber
 
@@ -10,21 +10,41 @@ services:
     build: ./relay
     image: telemost-transcriber-relay:0.1.0
     env_file: .env
-    environment: {WEB_PASSWORD: ""}         # шлюзу пароль формы не нужен
+    environment: {WEB_PASSWORD: "", BB_ACCESS_TOKEN: ""}   # шлюзу нужен только ключ SpeechKit
     ports: ["127.0.0.1:${RELAY_PORT:-18000}:8000"]
     deploy: {resources: {limits: {memory: "${RELAY_MEMORY:-384M}", cpus: "${RELAY_CPUS:-0.5}", pids: 128}}}
     restart: unless-stopped
     <<: *logging
 
-  web:                                      # веб-форма: трансляция → ffmpeg → relay, кадры → кто говорит → transcripts/
+  web:                                      # веб-форма: трансляция → ffmpeg → relay, кадры → кто говорит → transcripts/; подсказки → bb
     build: ./web
-    image: telemost-transcriber-web:0.1.0
+    image: telemost-transcriber-web:0.2.0
     env_file: .env
     environment: {SPEECHKIT_API_KEY: ""}    # ключ SpeechKit живёт только в relay
     user: "${RUN_AS:-1000:1000}"
     volumes: ["./transcripts:/out"]
     ports: ["${WEB_BIND:-127.0.0.1}:${WEB_PORT:-18100}:8000"]
-    depends_on: {relay: {condition: service_started}}
+    depends_on:
+      relay: {condition: service_started}
+      bb: {condition: service_healthy, required: false}
     deploy: {resources: {limits: {memory: "${WEB_MEMORY:-640M}", cpus: "${WEB_CPUS:-1.5}", pids: 128}}}
     restart: unless-stopped
     <<: *logging
+
+  bb:                                       # сервер bb (getbb.app) с агентом bb harness: тред на каждый созвон
+    build: ./bb
+    image: telemost-transcriber-bb:0.1.0
+    profiles: [bb]                          # включается строкой COMPOSE_PROFILES=bb в .env
+    environment:                            # только своё: ни ключа SpeechKit, ни пароля формы
+      BB_ACCESS_TOKEN: ${BB_ACCESS_TOKEN:-}
+      BB_HTTPS_PROXY: ${BB_HTTPS_PROXY:-}
+      BB_LOG_LEVEL: ${BB_LOG_LEVEL:-info}
+      TZ: ${TZ:-Europe/Moscow}
+    volumes: ["bb-data:/data"]              # база bb, треды, вход в модели
+    ports: ["127.0.0.1:${BB_PORT:-38886}:38886"]   # веб-интерфейс bb — только через ssh -L
+    deploy: {resources: {limits: {memory: "${BB_MEMORY:-1G}", cpus: "${BB_CPUS:-1.0}", pids: 512}}}
+    restart: unless-stopped
+    <<: *logging
+
+volumes:
+  bb-data:

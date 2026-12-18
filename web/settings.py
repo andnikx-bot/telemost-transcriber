@@ -26,6 +26,11 @@ class Settings(BaseSettings):
         speaker_name_ttl_s: через сколько секунд перечитать имя под плиткой (участник мог смениться).
         ocr_langs: языки tesseract для подписей участников.
         speechkit_sample_rate: частота PCM, которую ждёт шлюз (та же переменная, что у шлюза).
+        bb_url: адрес сервера bb; пусто — подсказки bb выключены.
+        bb_access_token: локальный токен bb (без префикса bbl_), тот же, что получает контейнер bb.
+        bb_interval_min: раз во сколько минут отправлять в bb новые реплики.
+        bb_model: модель bb harness; пусто — по умолчанию у аккаунта, в который вошли в bb.
+        bb_turn_timeout_s: сколько ждать ответа bb на одно сообщение.
         log_level: уровень логов.
 
     Example:
@@ -49,7 +54,21 @@ class Settings(BaseSettings):
     speaker_name_ttl_s: float = 120.0
     ocr_langs: str = "rus+eng"
     speechkit_sample_rate: int = 16000
+    bb_url: str = ""
+    bb_access_token: str = ""
+    bb_interval_min: float = 5.0
+    bb_model: str = ""
+    bb_turn_timeout_s: float = 300.0
     log_level: str = "INFO"
+
+    @property
+    def bb_enabled(self) -> bool:
+        """Включены ли подсказки bb.
+
+        Returns:
+            True, если заданы адрес и токен bb.
+        """
+        return bool(self.bb_url and self.bb_access_token)
 
     @property
     def speaker_width(self) -> int:
